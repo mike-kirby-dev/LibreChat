@@ -270,6 +270,32 @@ export const defaultAgentCapabilities = [
   AgentCapabilities.ocr,
 ];
 
+export const ragConfigSchema = z.object({
+  type: z.enum(['librechat', 'custom']),
+  endpoints: z.object({
+    upload: z.object({
+      url: z.string(),
+      method: z.string().optional(),
+      headers: z.record(z.string()).optional(),
+      payload: z.record(z.any()).optional(),
+      responseMapping: z.object({
+        file_id: z.string().optional(),
+      }).optional(),
+      timeout: z.number().optional(),
+      retries: z.number().optional(),
+    }),
+    delete: z.object({
+      url: z.string(),
+      method: z.string().optional(),
+      headers: z.record(z.string()).optional(),
+      payload: z.record(z.any()).optional(),
+      timeout: z.number().optional(),
+    }).optional(),
+  }).optional(),
+});
+
+export type TRagConfig = z.infer<typeof ragConfigSchema>;
+
 export const agentsEndpointSchema = baseEndpointSchema
   .merge(
     z.object({
@@ -285,6 +311,7 @@ export const agentsEndpointSchema = baseEndpointSchema
         .array(z.nativeEnum(AgentCapabilities))
         .optional()
         .default(defaultAgentCapabilities),
+      ragConfig: ragConfigSchema.optional(),
     }),
   )
   .default({

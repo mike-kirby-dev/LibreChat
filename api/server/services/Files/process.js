@@ -381,9 +381,8 @@ const uploadImageBuffer = async ({ req, context, metadata = {}, resize = true })
       inputBuffer: buffer,
       desiredFormat: appConfig.imageOutputType,
     }));
-    filename = `${path.basename(req.file.originalname, path.extname(req.file.originalname))}.${
-      appConfig.imageOutputType
-    }`;
+    filename = `${path.basename(req.file.originalname, path.extname(req.file.originalname))}.${appConfig.imageOutputType
+      }`;
   }
   const fileName = `${file_id}-${filename}`;
   const filepath = await saveBuffer({ userId: req.user.id, fileName, buffer });
@@ -493,6 +492,19 @@ const processFileUpload = async ({ req, res, metadata }) => {
   );
   res.status(200).json({ message: 'File uploaded and processed successfully', ...result });
 };
+
+/**
+ * Retrieves the RAG configuration from the agents endpoint config
+ * @param {Object} appConfig - The application configuration object
+ * @returns {Object|null} The RAG configuration or null if not configured
+ */
+function getAgentRagConfig(appConfig) {
+  const agentsConfig = appConfig?.endpoints?.[EModelEndpoint.agents];
+  if (!agentsConfig || !agentsConfig.ragConfig) {
+    return null;
+  }
+  return agentsConfig.ragConfig;
+}
 
 /**
  * Applies the current strategy for file uploads.
@@ -661,11 +673,23 @@ const processAgentFileUpload = async ({ req, res, metadata }) => {
     // SECOND: Upload to Vector DB
     const { uploadVectors } = require('./VectorDB/crud');
 
+    // Get RAG config from agents endpoint configuration
+    const ragConfig = getAgentRagConfig(appConfig);
+
+    // Prepare storage metadata to pass to RAG API
+    const storageMetadata = {
+      conversationId: metadata.conversationId,
+      filepath: storageResult.filepath,
+      source: source,
+    };
+
     embeddingResult = await uploadVectors({
       req,
       file,
       file_id,
       entity_id,
+      storageMetadata,
+      ragConfig,
     });
 
     // Vector status will be stored at root level, no need for metadata
@@ -753,9 +777,8 @@ const processOpenAIFile = async ({
 }) => {
   const _file = await openai.files.retrieve(file_id);
   const originalName = filename ?? (_file.filename ? path.basename(_file.filename) : undefined);
-  const filepath = `${openai.baseURL}/files/${userId}/${file_id}${
-    originalName ? `/${originalName}` : ''
-  }`;
+  const filepath = `${openai.baseURL}/files/${userId}/${file_id}${originalName ? `/${originalName}` : ''
+    }`;
   const type = mime.getType(originalName ?? file_id);
   const source =
     openai.req.body.endpoint === EModelEndpoint.azureAssistants
@@ -1027,8 +1050,7 @@ function filterFile({ req, image, isAvatar }) {
 
   if (file.size > fileSizeLimit) {
     throw new Error(
-      `File size limit of ${fileSizeLimit / megabyte} MB exceeded for ${
-        isAvatar ? 'avatar upload' : `${endpoint} endpoint`
+      `File size limit of ${fileSizeLimit / megabyte} MB exceeded for ${isAvatar ? 'avatar upload' : `${endpoint} endpoint`
       }`,
     );
   }

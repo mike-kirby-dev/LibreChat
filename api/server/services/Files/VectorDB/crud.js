@@ -4,6 +4,7 @@ const FormData = require('form-data');
 const { logger } = require('@librechat/data-schemas');
 const { FileSources } = require('librechat-data-provider');
 const { logAxiosError, generateShortLivedToken } = require('@librechat/api');
+const { uploadToCustomRag, deleteFromCustomRag } = require('./customRag');
 
 /**
  * Deletes a file from the vector database. This function takes a file object, constructs the full path, and
@@ -17,10 +18,26 @@ const { logAxiosError, generateShortLivedToken } = require('@librechat/api');
  *          A promise that resolves when the file has been successfully deleted, or throws an error if the
  *          file path is invalid or if there is an error in deletion.
  */
-const deleteVectors = async (req, file) => {
-  if (!file.embedded || !process.env.RAG_API_URL) {
+const deleteVectors = async (req, file, ragConfig = null) => {
+  if (!file.embedded) {
     return;
   }
+
+  // Check if custom RAG config is provided
+  if (ragConfig && ragConfig.type === 'custom') {
+    try {
+      return await deleteFromCustomRag(file, ragConfig);
+    } catch (error) {
+      logger.error('Error deleting from custom RAG:', error);
+      throw new Error(error.message || 'An error occurred during custom RAG file deletion.');
+    }
+  }
+
+  // Default LibreChat RAG API behavior
+  if (!process.env.RAG_API_URL) {
+    return;
+  }
+
   try {
     const jwtToken = generateShortLivedToken(req.user.id);
 
@@ -64,7 +81,37 @@ const deleteVectors = async (req, file) => {
  *            - filepath: The path where the file is saved.
  *            - bytes: The size of the file in bytes.
  */
-async function uploadVectors({ req, file, file_id, entity_id, storageMetadata }) {
+async function uploadVectors({ req, file, file_id, entity_id, storageMetadata, ragConfig = null }) {
+  // Check if custom RAG config is provided
+  if (ragConfig && ragConfig.type === 'custom') {
+    try {
+      // Read file content for custom RAG
+      const fileContent = fs.readFileSync(file.path, 'utf8');
+
+      const fileMetadata = {
+        file_id,
+        filename: file.originalname,
+        user: req.user.id,
+        conversationId: storageMetadata?.conversationId,
+        type: file.mimetype,
+      };
+
+      const result = await uploadToCustomRag(fileMetadata, fileContent, ragConfig);
+
+      return {
+        bytes: file.size,
+        filename: file.originalname,
+        filepath: FileSources.custom_rag,
+        embedded: true,
+        file_id: result.file_id,
+      };
+    } catch (error) {
+      logger.error('Error uploading to custom RAG:', error);
+      throw new Error(error.message || 'An error occurred during custom RAG file upload.');
+    }
+  }
+
+  // Default LibreChat RAG API behavior
   if (!process.env.RAG_API_URL) {
     throw new Error('RAG_API_URL not defined');
   }

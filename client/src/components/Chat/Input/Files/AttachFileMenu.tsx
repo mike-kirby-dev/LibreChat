@@ -7,6 +7,7 @@ import {
   FileType2Icon,
   FileImageIcon,
   TerminalSquareIcon,
+  Database,
 } from 'lucide-react';
 import {
   EToolResources,
@@ -148,6 +149,22 @@ const AttachFileMenu = ({
         });
       }
 
+      // Custom RAG Knowledge Base Upload - only show when ragConfig is configured with type 'custom'
+      if (agentsConfig?.ragConfig && agentsConfig.ragConfig.type === 'custom' && capabilities.fileSearchEnabled && fileSearchAllowedByAgent) {
+        items.push({
+          label: localize('com_ui_upload_knowledge_base'),
+          onClick: () => {
+            setToolResource(EToolResources.file_search);
+            setEphemeralAgent((prev) => ({
+              ...prev,
+              [EToolResources.file_search]: true,
+            }));
+            onAction();
+          },
+          icon: <Database className="icon-md" />,
+        });
+      }
+
       if (capabilities.fileSearchEnabled && fileSearchAllowedByAgent) {
         items.push({
           label: localize('com_ui_upload_file_search'),
@@ -204,6 +221,7 @@ const AttachFileMenu = ({
     provider,
     endpointType,
     capabilities,
+    agentsConfig,
     setToolResource,
     setEphemeralAgent,
     sharePointEnabled,
