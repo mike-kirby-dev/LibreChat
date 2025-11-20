@@ -407,22 +407,19 @@ router.post('/', async (req, res) => {
       message = error.message;
     }
 
-    try {
-      await fs.unlink(req.file.path);
-      cleanup = false;
-    } catch (error) {
-      logger.error('[/files] Error deleting file:', error);
-    }
+    // Mark cleanup needed on error - will be handled in finally block
+    cleanup = true;
     res.status(500).json({ message });
   } finally {
-    if (cleanup) {
+    if (cleanup && req.file?.path) {
       try {
         await fs.unlink(req.file.path);
       } catch (error) {
-        logger.error('[/files] Error deleting file after file processing:', error);
+        // Ignore ENOENT errors - file may have been deleted already
+        if (error.code !== 'ENOENT') {
+          logger.error('[/files] Error deleting file after file processing:', error);
+        }
       }
-    } else {
-      logger.debug('[/files] File processing completed without cleanup');
     }
   }
 });
