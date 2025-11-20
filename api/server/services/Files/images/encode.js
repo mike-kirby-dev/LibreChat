@@ -112,6 +112,12 @@ async function encodeAndFormat(req, files, params, mode) {
     /** @type {FileSources} */
     const source = file.source ?? FileSources.local;
 
+    // Skip RAG files - they should not be encoded as base64
+    if (source === 'custom_rag' || file.embedded === true) {
+      promises.push([file, null]);
+      continue;
+    }
+
     if (!file.height) {
       promises.push([file, null]);
       continue;

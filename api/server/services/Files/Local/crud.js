@@ -208,7 +208,8 @@ const deleteLocalFile = async (req, file) => {
   /** Filepath stripped of query parameters (e.g., ?manual=true) */
   const cleanFilepath = file.filepath.split('?')[0];
 
-  if (file.embedded && process.env.RAG_API_URL) {
+  // Check for RAG files by source OR embedded flag
+  if ((file.source === 'custom_rag' || file.embedded) && process.env.RAG_API_URL) {
     const jwtToken = generateShortLivedToken(req.user.id);
     axios.delete(`${process.env.RAG_API_URL}/documents`, {
       headers: {

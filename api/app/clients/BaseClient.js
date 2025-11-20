@@ -1226,6 +1226,14 @@ class BaseClient {
   }
 
   async addVideos(message, attachments) {
+    logger.debug('[BaseClient.addVideos] Processing video attachments', {
+      videoCount: attachments.length,
+      videos: attachments.map(f => ({ file_id: f.file_id, filename: f.filename, type: f.type, source: f.source, embedded: f.embedded })),
+      provider: this.options.agent?.provider,
+      endpoint: this.options.agent?.endpoint,
+      sender: this.sender
+    });
+
     const videoResult = await encodeAndFormatVideos(
       this.options.req,
       attachments,
@@ -1235,12 +1243,27 @@ class BaseClient {
       },
       getStrategyFunctions,
     );
+
+    logger.debug('[BaseClient.addVideos] Video processing completed', {
+      videosProduced: videoResult.videos?.length || 0,
+      filesReturned: videoResult.files?.length || 0,
+      sender: this.sender
+    });
+
     message.videos =
       videoResult.videos && videoResult.videos.length ? videoResult.videos : undefined;
     return videoResult.files;
   }
 
   async addAudios(message, attachments) {
+    logger.debug('[BaseClient.addAudios] Processing audio attachments', {
+      audioCount: attachments.length,
+      audios: attachments.map(f => ({ file_id: f.file_id, filename: f.filename, type: f.type, source: f.source, embedded: f.embedded })),
+      provider: this.options.agent?.provider,
+      endpoint: this.options.agent?.endpoint,
+      sender: this.sender
+    });
+
     const audioResult = await encodeAndFormatAudios(
       this.options.req,
       attachments,
@@ -1250,6 +1273,13 @@ class BaseClient {
       },
       getStrategyFunctions,
     );
+
+    logger.debug('[BaseClient.addAudios] Audio processing completed', {
+      audiosProduced: audioResult.audios?.length || 0,
+      filesReturned: audioResult.files?.length || 0,
+      sender: this.sender
+    });
+
     message.audios =
       audioResult.audios && audioResult.audios.length ? audioResult.audios : undefined;
     return audioResult.files;
@@ -1275,6 +1305,13 @@ class BaseClient {
   }
 
   async processAttachments(message, attachments) {
+    logger.debug('[BaseClient.processAttachments] Starting attachment processing', {
+      totalAttachments: attachments?.length || 0,
+      attachmentTypes: attachments?.map(f => ({ file_id: f.file_id, type: f.type, source: f.source, embedded: f.embedded })) || [],
+      sender: this.sender,
+      endpoint: this.options?.agent?.endpoint || this.options?.endpoint
+    });
+
     const categorizedAttachments = {
       images: [],
       videos: [],
@@ -1287,12 +1324,28 @@ class BaseClient {
     for (const file of attachments) {
       /** @type {FileSources} */
       const source = file.source ?? FileSources.local;
+
+      // Always pass through plain text files unchanged
       if (source === FileSources.text) {
         allFiles.push(file);
         continue;
       }
-      if (file.embedded === true || file.metadata?.fileIdentifier != null) {
-        allFiles.push(file);
+
+      // RAG files must be COMPLETELY EXCLUDED from message attachments and content
+      // They should only appear in the ragFiles array at the payload root level
+      // We identify them by either explicit custom_rag source or embedded flag
+      if (source === 'custom_rag' || file.embedded === true || file.metadata?.fileIdentifier != null) {
+        logger.debug('[BaseClient.processAttachments] CRITICAL: RAG file detected in attachments - filtering out', {
+          file_id: file.file_id,
+          filename: file.filename,
+          source: file.source,
+          embedded: file.embedded,
+          fileIdentifier: file.metadata?.fileIdentifier,
+          sender: this.sender,
+          endpoint: this.options?.agent?.endpoint || this.options?.endpoint,
+          WARNING: 'RAG files should NOT reach BaseClient.processAttachments - this indicates a filtering gap!'
+        });
+        // Skip RAG files entirely - do not add to allFiles
         continue;
       }
 

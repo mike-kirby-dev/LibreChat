@@ -105,7 +105,32 @@ const initializeClient = async ({ req, res, signal, endpointOption }) => {
 
   const loadTools = createToolLoader(signal);
   /** @type {Array<MongoFile>} */
-  const requestFiles = req.body.files ?? [];
+  const allRequestFiles = req.body.files ?? [];
+  
+  // CRITICAL FIX: Filter out RAG files before processing as attachments
+  // RAG files should only be in req.body.ragFiles, never processed as regular attachments
+  const requestFiles = allRequestFiles.filter(file => {
+    const isRagFile = file.source === 'custom_rag';
+    if (isRagFile) {
+      console.log('[initializeClient] FILTERING OUT RAG FILE from request files', {
+        file_id: file.file_id,
+        filename: file.filename,
+        source: file.source,
+        embedded: file.embedded,
+        fileIdentifier: file.metadata?.fileIdentifier,
+        WARNING: 'RAG files should be in ragFiles array, not processed as attachments!'
+      });
+    }
+    return !isRagFile;
+  });
+  
+  console.log('[initializeClient] File processing summary', {
+    totalRequestFiles: allRequestFiles.length,
+    filteredRequestFiles: requestFiles.length,
+    ragFilesFiltered: allRequestFiles.length - requestFiles.length,
+    hasRagFiles: !!(req.body.ragFiles && req.body.ragFiles.length),
+    ragFilesCount: req.body.ragFiles?.length || 0
+  });
   /** @type {string} */
   const conversationId = req.body.conversationId;
 

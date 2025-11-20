@@ -301,7 +301,8 @@ class AgentClient extends BaseClient {
       if (this.message_file_map && this.message_file_map[message.messageId]) {
         const attachments = this.message_file_map[message.messageId];
         for (const file of attachments) {
-          if (file.embedded) {
+          // Check for RAG files by source OR embedded flag
+          if (file.source === 'custom_rag' || file.embedded) {
             this.contextHandlers?.processFile(file);
             continue;
           }

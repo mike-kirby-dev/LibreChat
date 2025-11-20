@@ -376,10 +376,20 @@ router.post('/', async (req, res) => {
     metadata.temp_file_id = metadata.file_id;
     metadata.file_id = req.file_id;
 
+    logger.info('[POST /files] File upload request received', {
+      file_id: metadata.file_id,
+      endpoint: metadata.endpoint,
+      agent_id: metadata.agent_id,
+      tool_resource: metadata.tool_resource,
+      filename: req.file?.originalname
+    });
+
     if (isAssistantsEndpoint(metadata.endpoint)) {
+      logger.debug('[POST /files] Using processFileUpload (Assistants)');
       return await processFileUpload({ req, res, metadata });
     }
 
+    logger.debug('[POST /files] Using processAgentFileUpload (Agents)');
     return await processAgentFileUpload({ req, res, metadata });
   } catch (error) {
     let message = 'Error processing file';

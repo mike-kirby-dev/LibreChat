@@ -22,7 +22,7 @@ import {
   AttachmentIcon,
   SharePointIcon,
 } from '@librechat/client';
-import type { EndpointFileConfig } from 'librechat-data-provider';
+import type { EndpointFileConfig, TEndpointsConfig } from 'librechat-data-provider';
 import {
   useAgentToolPermissions,
   useAgentCapabilities,
@@ -44,6 +44,7 @@ interface AttachFileMenuProps {
   conversationId: string;
   endpointType?: EModelEndpoint;
   endpointFileConfig?: EndpointFileConfig;
+  endpointsConfig?: TEndpointsConfig;
 }
 
 const AttachFileMenu = ({
@@ -53,6 +54,7 @@ const AttachFileMenu = ({
   endpointType,
   conversationId,
   endpointFileConfig,
+  endpointsConfig,
 }: AttachFileMenuProps) => {
   const localize = useLocalize();
   const isUploadDisabled = disabled ?? false;
@@ -72,6 +74,22 @@ const AttachFileMenu = ({
   const sharePointEnabled = startupConfig?.sharePointFilePickerEnabled;
 
   const [isSharePointDialogOpen, setIsSharePointDialogOpen] = useState(false);
+
+  // Get ragConfig from either agents endpoint or custom endpoint configuration
+  const customEndpointConfig = endpoint ? endpointsConfig?.[endpoint] : undefined;
+  const ragConfig = agentsConfig?.ragConfig || customEndpointConfig?.ragConfig;
+
+  // DEBUG: Log configuration to verify ragConfig is present
+  console.log('[AttachFileMenu] Debug Info:', {
+    endpoint,
+    endpointType,
+    agentId,
+    agentsConfig,
+    customEndpointConfig,
+    ragConfig,
+    hasRagConfig: !!ragConfig,
+    ragConfigType: ragConfig?.type,
+  });
 
   /** TODO: Ephemeral Agent Capabilities
    * Allow defining agent capabilities on a per-endpoint basis
@@ -150,18 +168,23 @@ const AttachFileMenu = ({
       }
 
       // Custom RAG Knowledge Base Upload - only show when ragConfig is configured with type 'custom'
-      if (agentsConfig?.ragConfig && agentsConfig.ragConfig.type === 'custom' && capabilities.fileSearchEnabled && fileSearchAllowedByAgent) {
+      if (ragConfig?.type === 'custom') {
+        console.log('[AttachFileMenu] Adding Knowledge Base menu item');
         items.push({
           label: localize('com_ui_upload_knowledge_base'),
           onClick: () => {
+            // Use file_search as tool_resource for backend routing, but DON'T enable it in ephemeral agent
+            // This allows the custom RAG upload to work without triggering LibreChat's file_search context retrieval
             setToolResource(EToolResources.file_search);
-            setEphemeralAgent((prev) => ({
-              ...prev,
-              [EToolResources.file_search]: true,
-            }));
+            // DO NOT set ephemeral agent - this prevents LibreChat from trying to retrieve context
             onAction();
           },
           icon: <Database className="icon-md" />,
+        });
+      } else {
+        console.log('[AttachFileMenu] Knowledge Base menu item NOT added:', {
+          hasRagConfig: !!ragConfig,
+          ragConfigType: ragConfig?.type,
         });
       }
 

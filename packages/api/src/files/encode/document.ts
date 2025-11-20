@@ -45,6 +45,10 @@ export async function encodeAndFormatDocuments(
 
   const results = await Promise.allSettled(
     documentFiles.map((file) => {
+      // Skip RAG files - they should not be encoded to base64
+      if (file.source === 'custom_rag' || file.embedded === true || file.metadata?.fileIdentifier != null) {
+        return Promise.resolve(null);
+      }
       if (file.type !== 'application/pdf' || !isDocumentSupportedProvider(provider)) {
         return Promise.resolve(null);
       }

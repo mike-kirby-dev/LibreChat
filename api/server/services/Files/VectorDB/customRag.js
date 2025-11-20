@@ -1,4 +1,6 @@
-const fetch = require('node-fetch');
+const axios = require('axios');
+const FormData = require('form-data');
+const fs = require('fs');
 const logger = require('~/config/winston');
 
 /**
@@ -12,7 +14,11 @@ function transformTemplate(template, variables) {
     return template;
   }
 
-  return template.replace(/\$\{([^}]+)\}/g, (match, varName) => {
+  // Support both {{VAR}} and ${VAR} syntax
+  let result = template;
+
+  // First, replace {{VAR}} syntax (double curly braces)
+  result = result.replace(/\{\{([^}]+)\}\}/g, (match, varName) => {
     // Check if it's an environment variable
     if (process.env[varName]) {
       return process.env[varName];
@@ -24,6 +30,22 @@ function transformTemplate(template, variables) {
     // Return the original match if not found
     return match;
   });
+
+  // Then, replace ${VAR} syntax (dollar sign with curly braces)
+  result = result.replace(/\$\{([^}]+)\}/g, (match, varName) => {
+    // Check if it's an environment variable
+    if (process.env[varName]) {
+      return process.env[varName];
+    }
+    // Check if it's in the provided variables
+    if (variables && variables[varName] !== undefined) {
+      return variables[varName];
+    }
+    // Return the original match if not found
+    return match;
+  });
+
+  return result;
 }
 
 /**
@@ -36,11 +58,11 @@ function transformObject(obj, variables) {
   if (typeof obj === 'string') {
     return transformTemplate(obj, variables);
   }
-  
+
   if (Array.isArray(obj)) {
     return obj.map(item => transformObject(item, variables));
   }
-  
+
   if (obj && typeof obj === 'object') {
     const result = {};
     for (const [key, value] of Object.entries(obj)) {
@@ -48,7 +70,7 @@ function transformObject(obj, variables) {
     }
     return result;
   }
-  
+
   return obj;
 }
 
@@ -84,20 +106,35 @@ function extractFromResponse(response, path) {
  * @returns {Object} Request payload
  */
 function buildUploadPayload(config, file, content) {
+  // Map file properties to both lowercase and uppercase variable names
   const variables = {
+    // Lowercase versions (for ${var} syntax)
     filename: file.filename,
     content: content,
     file_id: file.file_id,
     user: file.user,
+    user_id: file.user,
     conversationId: file.conversationId,
     type: file.type,
+    // Uppercase versions (for {{VAR}} syntax)
+    FILENAME: file.filename,
+    FILE_STREAM: content,
+    FILE_ID: file.file_id,
+    USER: file.user,
+    USER_ID: file.user,
+    CONVERSATION_ID: file.conversationId,
+    TYPE: file.type,
   };
 
-  // Start with the payload template
-  let payload = config.endpoints.upload.payload || {};
-  
+  // Start with the payload template - support both old and new structure
+  let payload = config.endpoints?.upload?.payload || config.payload || {};
+
+  console.log('[buildUploadPayload] Original payload template:', payload);
+
   // Transform all template variables in the payload
   payload = transformObject(payload, variables);
+
+  console.log('[buildUploadPayload] Transformed payload:', payload);
 
   return payload;
 }
@@ -115,9 +152,9 @@ function buildDeletePayload(config, file) {
     user: file.user,
   };
 
-  // Start with the payload template
-  let payload = config.endpoints.delete.payload || {};
-  
+  // Start with the payload template - support both old and new structure
+  let payload = config.endpoints?.delete?.payload || config.payload || {};
+
   // Transform all template variables in the payload
   payload = transformObject(payload, variables);
 
@@ -127,18 +164,34 @@ function buildDeletePayload(config, file) {
 /**
  * Upload file content to custom RAG API
  * @param {Object} file - File object with metadata
- * @param {string} content - File content to upload
  * @param {Object} ragConfig - Custom RAG configuration
  * @returns {Promise<Object>} Upload result with file_id
  */
-async function uploadToCustomRag(file, content, ragConfig) {
+async function uploadToCustomRag(file, ragConfig) {
   try {
-    logger.info('[CustomRAG] Starting upload for file:', file.filename);
+    console.log('[CustomRAG] Starting upload for file:', {
+      filename: file.filename,
+      file_id: file.file_id,
+      user: file.user,
+      ragConfigType: ragConfig.type
+    });
 
-    const uploadConfig = ragConfig.endpoints.upload;
-    
-    // Build the request payload
-    const payload = buildUploadPayload(ragConfig, file, content);
+    // Handle both old and new ragConfig structure
+    // Default timeout to 10 minutes (600000ms) for large file uploads
+    const uploadConfig = ragConfig.endpoints?.upload || {
+      url: ragConfig.endpoint,
+      method: ragConfig.method || 'POST',
+      headers: ragConfig.headers || {},
+      timeout: ragConfig.timeout || 600000,
+      contentType: ragConfig.contentType || 'multipart/form-data'
+    };
+
+    console.log('[CustomRAG] Upload config:', {
+      url: uploadConfig.url,
+      method: uploadConfig.method,
+      contentType: uploadConfig.contentType,
+      hasHeaders: !!uploadConfig.headers
+    });
 
     // Transform URL with variables
     const url = transformTemplate(uploadConfig.url, {
@@ -147,22 +200,100 @@ async function uploadToCustomRag(file, content, ragConfig) {
     });
 
     // Transform headers with environment variables
-    const headers = transformObject(uploadConfig.headers || {}, {});
+    const baseHeaders = transformObject(uploadConfig.headers || {}, {});
 
-    // Prepare fetch options
-    const fetchOptions = {
-      method: uploadConfig.method || 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...headers,
-      },
-      body: JSON.stringify(payload),
-    };
+    let fetchOptions;
 
-    // Add timeout support
-    const timeout = uploadConfig.timeout || 30000;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), timeout);
+    // Check if we should use multipart/form-data (for binary file uploads)
+    if (uploadConfig.contentType === 'multipart/form-data' || !ragConfig.payload) {
+      console.log('[CustomRAG] Using multipart/form-data upload');
+
+      // Log complete file object for debugging
+      console.log('[CustomRAG] DEBUG - File object received:', {
+        keys: Object.keys(file),
+        path: file.path,
+        filename: file.filename,
+        file_id: file.file_id,
+        type: file.type,
+        user: file.user,
+        conversationId: file.conversationId
+      });
+
+      if (!file.path) {
+        const errorMsg = '[CustomRAG] CRITICAL ERROR: File path is missing from file object. Keys: ' + Object.keys(file).join(', ');
+        console.error(errorMsg);
+        throw new Error(errorMsg);
+      }
+
+      // Verify file exists on disk
+      const fileExists = fs.existsSync(file.path);
+      console.log('[CustomRAG] File existence check:', {
+        path: file.path,
+        exists: fileExists
+      });
+
+      if (!fileExists) {
+        throw new Error(`[CustomRAG] File does not exist at path: ${file.path}`);
+      }
+
+      const stats = fs.statSync(file.path);
+      console.log('[CustomRAG] File stats:', {
+        size: stats.size,
+        isFile: stats.isFile()
+      });
+
+      const formData = new FormData();
+
+      // Use the same approach as built-in RAG - createReadStream
+      const fileStream = fs.createReadStream(file.path);
+      formData.append('file', fileStream, {
+        filename: file.filename,
+        contentType: file.type || 'application/octet-stream'
+      });
+      formData.append('file_id', file.file_id);
+      formData.append('filename', file.filename);
+      formData.append('user_id', file.user);
+      if (file.conversationId) {
+        formData.append('conversation_id', file.conversationId);
+      }
+
+      const formHeaders = formData.getHeaders();
+
+      console.log('[CustomRAG] FormData prepared successfully', {
+        hasFile: true,
+        headers: Object.keys(formHeaders)
+      });
+
+      fetchOptions = {
+        headers: {
+          ...formHeaders,
+          ...baseHeaders,
+        },
+        data: formData,
+      };
+    } else {
+      console.log('[CustomRAG] Using JSON payload upload');
+
+      // Read file content as binary for JSON payload
+      const fileContent = fs.readFileSync(file.path, 'utf8');
+      const payload = buildUploadPayload(ragConfig, file, fileContent);
+
+      console.log('[CustomRAG] Payload built:', {
+        hasPayload: !!payload,
+        payloadKeys: Object.keys(payload)
+      });
+
+      fetchOptions = {
+        headers: {
+          'Content-Type': 'application/json',
+          ...baseHeaders,
+        },
+        data: JSON.stringify(payload),
+      };
+    }
+
+    // Add timeout support - use configured timeout or default to 10 minutes
+    const timeout = uploadConfig.timeout || 600000;
 
     try {
       // Add retry logic
@@ -171,24 +302,26 @@ async function uploadToCustomRag(file, content, ragConfig) {
 
       for (let attempt = 1; attempt <= maxRetries; attempt++) {
         try {
-          logger.debug(`[CustomRAG] Upload attempt ${attempt}/${maxRetries}`);
-          
-          const response = await fetch(url, {
-            ...fetchOptions,
-            signal: controller.signal,
+          console.log(`[CustomRAG] Upload attempt ${attempt}/${maxRetries}`, {
+            url,
+            method: uploadConfig.method
           });
 
-          clearTimeout(timeoutId);
+          const response = await axios({
+            method: uploadConfig.method || 'POST',
+            url,
+            timeout,
+            ...fetchOptions,
+          });
 
-          if (!response.ok) {
-            const errorText = await response.text();
-            throw new Error(
-              `Custom RAG upload failed with status ${response.status}: ${errorText}`
-            );
-          }
+          console.log(`[CustomRAG] Response received:`, {
+            status: response.status,
+            statusText: response.statusText
+          });
 
-          const responseData = await response.json();
-          
+          const responseData = response.data;
+          console.log('[CustomRAG] Response data received:', responseData);
+
           // Extract file_id from response using configured path
           const extractedFileId = extractFromResponse(
             responseData,
@@ -200,6 +333,9 @@ async function uploadToCustomRag(file, content, ragConfig) {
           return {
             file_id: extractedFileId || file.file_id,
             response: responseData,
+            // CRITICAL: Mark file as embedded for proper RAG filtering
+            embedded: true,
+            filepath: file.path,
           };
         } catch (error) {
           lastError = error;
@@ -213,11 +349,12 @@ async function uploadToCustomRag(file, content, ragConfig) {
       }
 
       throw lastError;
-    } finally {
-      clearTimeout(timeoutId);
+    } catch (error) {
+      console.error('[CustomRAG] Upload error:', error);
+      throw error;
     }
   } catch (error) {
-    logger.error('[CustomRAG] Upload error:', error);
+    console.error('[CustomRAG] Final upload error:', error);
     throw new Error(`Custom RAG upload failed: ${error.message}`);
   }
 }
@@ -286,7 +423,7 @@ async function deleteFromCustomRag(file, ragConfig) {
       }
 
       const responseData = await response.json();
-      
+
       logger.info('[CustomRAG] Delete successful');
 
       return {

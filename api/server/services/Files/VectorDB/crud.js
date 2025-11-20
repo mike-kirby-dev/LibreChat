@@ -19,7 +19,8 @@ const { uploadToCustomRag, deleteFromCustomRag } = require('./customRag');
  *          file path is invalid or if there is an error in deletion.
  */
 const deleteVectors = async (req, file, ragConfig = null) => {
-  if (!file.embedded) {
+  // Check for RAG files by source OR embedded flag
+  if (!file.embedded && file.source !== 'custom_rag') {
     return;
   }
 
@@ -82,31 +83,51 @@ const deleteVectors = async (req, file, ragConfig = null) => {
  *            - bytes: The size of the file in bytes.
  */
 async function uploadVectors({ req, file, file_id, entity_id, storageMetadata, ragConfig = null }) {
+  logger.info('[uploadVectors] Starting upload', {
+    file_id,
+    filename: file.originalname,
+    hasRagConfig: !!ragConfig,
+    ragConfigType: ragConfig?.type,
+    fileSize: file.size,
+    filePath: file.path,
+    fileKeys: Object.keys(file)
+  });
+
   // Check if custom RAG config is provided
   if (ragConfig && ragConfig.type === 'custom') {
     try {
-      // Read file content for custom RAG
-      const fileContent = fs.readFileSync(file.path, 'utf8');
-
       const fileMetadata = {
         file_id,
         filename: file.originalname,
         user: req.user.id,
         conversationId: storageMetadata?.conversationId,
         type: file.mimetype,
+        path: file.path,  // Pass the file path for binary uploads
       };
 
-      const result = await uploadToCustomRag(fileMetadata, fileContent, ragConfig);
+      logger.info('[uploadVectors] File metadata being passed:', fileMetadata);
+      logger.info('[uploadVectors] Calling uploadToCustomRag', {
+        file_id,
+        endpoint: ragConfig.endpoint || ragConfig.endpoints?.upload?.url
+      });
+
+      const result = await uploadToCustomRag(fileMetadata, ragConfig);
+
+      logger.info('[uploadVectors] Custom RAG upload successful', {
+        file_id,
+        result_file_id: result.file_id
+      });
 
       return {
         bytes: file.size,
         filename: file.originalname,
         filepath: FileSources.custom_rag,
-        embedded: true,
+        embedded: false,  // No longer need embedded flag for upload
+        source: 'custom_rag',  // Mark explicitly as RAG file for filtering
         file_id: result.file_id,
       };
     } catch (error) {
-      logger.error('Error uploading to custom RAG:', error);
+      logger.error('[uploadVectors] Error uploading to custom RAG:', error);
       throw new Error(error.message || 'An error occurred during custom RAG file upload.');
     }
   }

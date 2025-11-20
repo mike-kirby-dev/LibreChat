@@ -94,40 +94,50 @@ const useFileHandling = (params?: UseFileHandling) => {
   const uploadFile = useUploadFileMutation(
     {
       onSuccess: (data) => {
-        clearUploadTimer(data.temp_file_id);
-        console.log('upload success', data);
-        if (agent_id) {
-          queryClient.refetchQueries([QueryKeys.agent, agent_id]);
-          return;
-        }
-        updateFileById(
-          data.temp_file_id,
-          {
-            progress: 0.9,
-            filepath: data.filepath,
-          },
-          assistant_id ? true : false,
-        );
+       clearUploadTimer(data.temp_file_id);
+       console.log('upload success', data);
+       if (agent_id) {
+         queryClient.refetchQueries([QueryKeys.agent, agent_id]);
+         return;
+       }
+       updateFileById(
+         data.temp_file_id,
+         {
+           progress: 0.9,
+           filepath: data.filepath,
+         },
+         assistant_id ? true : false,
+       );
 
-        setTimeout(() => {
-          updateFileById(
-            data.temp_file_id,
-            {
-              progress: 1,
-              file_id: data.file_id,
-              temp_file_id: data.temp_file_id,
-              filepath: data.filepath,
-              type: data.type,
-              height: data.height,
-              width: data.width,
-              filename: data.filename,
-              source: data.source,
-              embedded: data.embedded,
-            },
-            assistant_id ? true : false,
-          );
-        }, 300);
-      },
+       // Mark RAG files with metadata for separation during payload creation
+       const isRagFile = data.source === 'custom_rag' || data.embedded === true;
+       const fileMetadata: any = {
+         progress: 1,
+         file_id: data.file_id,
+         temp_file_id: data.temp_file_id,
+         filepath: data.filepath,
+         type: data.type,
+         height: data.height,
+         width: data.width,
+         filename: data.filename,
+         source: data.source,
+         embedded: data.embedded,
+       };
+
+       // Add RAG-specific metadata if this is a RAG file
+       if (isRagFile) {
+         fileMetadata.source = data.source || 'custom_rag';
+         fileMetadata.embedded = true;
+       }
+
+       setTimeout(() => {
+         updateFileById(
+           data.temp_file_id,
+           fileMetadata,
+           assistant_id ? true : false,
+         );
+       }, 300);
+     },
       onError: (_error, body) => {
         const error = _error as TError | undefined;
         console.log('upload error', error);
@@ -164,6 +174,22 @@ const useFileHandling = (params?: UseFileHandling) => {
     formData.append('endpointType', endpointType ?? '');
     formData.append('file', extendedFile.file as File, encodeURIComponent(filename));
     formData.append('file_id', extendedFile.file_id);
+    
+    // Include conversationId if available (required for RAG file tracking)
+    if (conversation?.conversationId && conversation.conversationId !== Constants.NEW_CONVO) {
+      formData.append('conversationId', conversation.conversationId);
+    }
+    
+    // DEBUG: Log file upload metadata
+    console.log('[useFileHandling] startUpload - Upload metadata:', {
+      file_id: extendedFile.file_id,
+      endpoint,
+      endpointType,
+      tool_resource: extendedFile.tool_resource,
+      conversationId: conversation?.conversationId,
+      agent_id: conversation?.agent_id,
+      isNewConvo: conversation?.conversationId === Constants.NEW_CONVO,
+    });
 
     const width = extendedFile.width ?? 0;
     const height = extendedFile.height ?? 0;

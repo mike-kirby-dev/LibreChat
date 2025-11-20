@@ -272,6 +272,7 @@ export const defaultAgentCapabilities = [
 
 export const ragConfigSchema = z.object({
   type: z.enum(['librechat', 'custom']),
+  // Support both nested endpoints structure and flat structure
   endpoints: z.object({
     upload: z.object({
       url: z.string(),
@@ -292,6 +293,13 @@ export const ragConfigSchema = z.object({
       timeout: z.number().optional(),
     }).optional(),
   }).optional(),
+  // Support flat structure (legacy/custom format)
+  endpoint: z.string().optional(),
+  method: z.string().optional(),
+  headers: z.record(z.string()).optional(),
+  payload: z.record(z.any()).optional(),
+  response: z.record(z.any()).optional(),
+  timeout: z.number().optional(),
 });
 
 export type TRagConfig = z.infer<typeof ragConfigSchema>;
@@ -355,6 +363,8 @@ export const endpointSchema = baseEndpointSchema.merge(
     customOrder: z.number().optional(),
     directEndpoint: z.boolean().optional(),
     titleMessageRole: z.string().optional(),
+    capabilities: z.array(z.nativeEnum(AgentCapabilities)).optional(),
+    ragConfig: ragConfigSchema.optional(),
   }),
 );
 

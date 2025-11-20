@@ -30,7 +30,13 @@ export async function encodeAndFormatVideos(
   const result: VideoResult = { videos: [], files: [] };
 
   const results = await Promise.allSettled(
-    files.map((file) => getFileStream(req, file, encodingMethods, getStrategyFunctions)),
+    files.map((file) => {
+      // Skip RAG files - they should not be encoded to base64
+      if (file.source === 'custom_rag' || file.embedded === true || file.metadata?.fileIdentifier != null) {
+        return Promise.resolve(null);
+      }
+      return getFileStream(req, file, encodingMethods, getStrategyFunctions);
+    }),
   );
 
   for (const settledResult of results) {

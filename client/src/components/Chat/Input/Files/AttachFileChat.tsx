@@ -68,6 +68,7 @@ function AttachFileChat({
         conversationId={conversationId}
         agentId={conversation?.agent_id}
         endpointFileConfig={endpointFileConfig}
+        endpointsConfig={endpointsConfig}
       />
     );
   }

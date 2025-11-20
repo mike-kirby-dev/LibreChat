@@ -101,12 +101,19 @@ export type TEphemeralAgent = {
   execute_code?: boolean;
 };
 
+export type TRagFile = {
+  file_id: string;
+  filename: string;
+  source?: string;
+};
+
 export type TPayload = Partial<TMessage> &
   Partial<TEndpointOption> & {
     isContinued: boolean;
     isRegenerate?: boolean;
     conversationId: string | null;
     messages?: TMessages;
+    ragFiles?: TRagFile[];
     isTemporary: boolean;
     ephemeralAgent?: TEphemeralAgent | null;
     editedContent?: TEditedContent | null;
@@ -345,6 +352,7 @@ export type TConfig = {
   disableBuilder?: boolean;
   retrievalModels?: string[];
   capabilities?: string[];
+  ragConfig?: any;
   customParams?: {
     defaultParamsEndpoint?: string;
     paramDefinitions?: Partial<SettingDefinition>[];

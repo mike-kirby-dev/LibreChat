@@ -498,11 +498,40 @@ const processFileUpload = async ({ req, res, metadata }) => {
  * @param {Object} appConfig - The application configuration object
  * @returns {Object|null} The RAG configuration or null if not configured
  */
-function getAgentRagConfig(appConfig) {
+function getAgentRagConfig(appConfig, endpoint) {
+  logger.debug('[getAgentRagConfig] Looking for ragConfig', {
+    endpoint,
+    hasAppConfig: !!appConfig,
+    hasEndpoints: !!appConfig?.endpoints
+  });
+
+  // First check if this is a custom endpoint with ragConfig
+  if (endpoint && appConfig?.endpoints?.custom) {
+    const customEndpoint = Array.isArray(appConfig.endpoints.custom)
+      ? appConfig.endpoints.custom.find(e => e.name === endpoint)
+      : appConfig.endpoints.custom[endpoint];
+    
+    if (customEndpoint?.ragConfig) {
+      logger.info('[getAgentRagConfig] Found ragConfig in custom endpoint', {
+        endpoint,
+        ragConfigType: customEndpoint.ragConfig.type
+      });
+      return customEndpoint.ragConfig;
+    }
+  }
+
+  // Fall back to agents endpoint ragConfig
   const agentsConfig = appConfig?.endpoints?.[EModelEndpoint.agents];
   if (!agentsConfig || !agentsConfig.ragConfig) {
+    logger.debug('[getAgentRagConfig] No ragConfig found', {
+      endpoint,
+      hasAgentsConfig: !!agentsConfig,
+      hasAgentsRagConfig: !!agentsConfig?.ragConfig
+    });
     return null;
   }
+  
+  logger.info('[getAgentRagConfig] Found ragConfig in agents endpoint');
   return agentsConfig.ragConfig;
 }
 
@@ -523,6 +552,18 @@ const processAgentFileUpload = async ({ req, res, metadata }) => {
   const { agent_id, tool_resource, file_id, temp_file_id = null } = metadata;
 
   let messageAttachment = !!metadata.message_file;
+
+  // DEBUG: Log incoming file upload metadata
+  logger.info('[processAgentFileUpload] File upload metadata:', {
+    file_id,
+    agent_id,
+    tool_resource,
+    messageAttachment,
+    endpoint: metadata.endpoint,
+    conversationId: metadata.conversationId,
+    hasFile: !!file,
+    filename: file?.originalname,
+  });
 
   if (agent_id && !tool_resource && !messageAttachment) {
     throw new Error('No tool resource provided for agent file upload');
@@ -659,6 +700,15 @@ const processAgentFileUpload = async ({ req, res, metadata }) => {
   const source = getFileStrategy(appConfig, { isImage: isImageFile });
 
   if (tool_resource === EToolResources.file_search) {
+    logger.info('[processAgentFileUpload] Processing file_search upload', {
+      file_id,
+      filename: file.originalname,
+      endpoint: metadata.endpoint,
+      agent_id,
+      conversationId: metadata.conversationId,
+      messageAttachment
+    });
+
     // FIRST: Upload to Storage for permanent backup (S3/local/etc.)
     const { handleFileUpload } = getStrategyFunctions(source);
     const sanitizedUploadFn = createSanitizedUploadWrapper(handleFileUpload);
@@ -670,11 +720,23 @@ const processAgentFileUpload = async ({ req, res, metadata }) => {
       entity_id,
     });
 
+    logger.debug('[processAgentFileUpload] Storage upload complete', {
+      file_id,
+      filepath: storageResult.filepath
+    });
+
     // SECOND: Upload to Vector DB
     const { uploadVectors } = require('./VectorDB/crud');
 
-    // Get RAG config from agents endpoint configuration
-    const ragConfig = getAgentRagConfig(appConfig);
+    // Get RAG config from custom endpoint or agents endpoint configuration
+    const ragConfig = getAgentRagConfig(appConfig, metadata.endpoint);
+    
+    logger.info('[processAgentFileUpload] Calling uploadVectors', {
+      file_id,
+      hasRagConfig: !!ragConfig,
+      ragConfigType: ragConfig?.type,
+      endpoint: metadata.endpoint
+    });
 
     // Prepare storage metadata to pass to RAG API
     const storageMetadata = {
@@ -683,6 +745,12 @@ const processAgentFileUpload = async ({ req, res, metadata }) => {
       source: source,
     };
 
+    logger.debug('[processAgentFileUpload] Storage metadata for RAG:', {
+      conversationId: storageMetadata.conversationId,
+      filepath: storageMetadata.filepath,
+      source: storageMetadata.source,
+    });
+
     embeddingResult = await uploadVectors({
       req,
       file,
@@ -690,6 +758,12 @@ const processAgentFileUpload = async ({ req, res, metadata }) => {
       entity_id,
       storageMetadata,
       ragConfig,
+    });
+
+    logger.info('[processAgentFileUpload] uploadVectors complete', {
+      file_id,
+      embedded: embeddingResult?.embedded,
+      filepath: embeddingResult?.filepath
     });
 
     // Vector status will be stored at root level, no need for metadata
@@ -710,9 +784,14 @@ const processAgentFileUpload = async ({ req, res, metadata }) => {
   let { bytes, filename, filepath: _filepath, height, width } = storageResult;
   // For RAG files, use embedding result; for others, use storage result
   let embedded = storageResult.embedded;
+  let fileSource = source;
+  
   if (tool_resource === EToolResources.file_search) {
     embedded = embeddingResult?.embedded;
     filename = embeddingResult?.filename || filename;
+    // CRITICAL: Set source from embedding result for RAG files
+    // This ensures custom_rag source is set regardless of embedded flag
+    fileSource = embeddingResult?.source || 'custom_rag';
   }
 
   let filepath = _filepath;
@@ -748,7 +827,9 @@ const processAgentFileUpload = async ({ req, res, metadata }) => {
     metadata: fileInfoMetadata,
     type: file.mimetype,
     embedded,
-    source,
+    // Mark RAG files with custom_rag source for proper separation in payload
+    // Source is now set independently of embedded flag
+    source: fileSource,
     height,
     width,
   });

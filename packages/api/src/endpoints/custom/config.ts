@@ -28,6 +28,7 @@ export function loadCustomEndpointsConfig(
 
     for (let i = 0; i < filteredEndpoints.length; i++) {
       const endpoint = filteredEndpoints[i] as TEndpoint;
+      
       const {
         baseURL,
         apiKey,
@@ -48,6 +49,8 @@ export function loadCustomEndpointsConfig(
         customParams: customParams as TConfig['customParams'],
         modelDisplayLabel,
         iconURL,
+        capabilities: (endpoint as any).capabilities,
+        ragConfig: (endpoint as any).ragConfig,
       };
     }
   }

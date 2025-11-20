@@ -226,14 +226,50 @@ const AgentController = async (req, res, next, initializeClient, addTitle) => {
 
     // Process files if needed
     if (req.body.files && client.options?.attachments) {
+      logger.debug('[AgentController] Processing request files', {
+        requestFilesCount: req.body.files.length,
+        requestFileIds: req.body.files.map(f => f.file_id),
+        attachmentsCount: client.options.attachments.length,
+        attachmentDetails: client.options.attachments.map(f => ({ file_id: f.file_id, type: f.type, source: f.source, embedded: f.embedded }))
+      });
+
       userMessage.files = [];
       const messageFiles = new Set(req.body.files.map((file) => file.file_id));
       for (let attachment of client.options.attachments) {
         if (messageFiles.has(attachment.file_id)) {
+          // CRITICAL: Check if this is a RAG file that shouldn't be in message.files
+          const isRagFile = attachment.source === 'custom_rag' || attachment.embedded === true || attachment.metadata?.fileIdentifier != null;
+          if (isRagFile) {
+            logger.warn('[AgentController] CRITICAL: RAG file detected in message.files - this should NOT happen!', {
+              file_id: attachment.file_id,
+              filename: attachment.filename,
+              source: attachment.source,
+              embedded: attachment.embedded,
+              fileIdentifier: attachment.metadata?.fileIdentifier,
+              WARNING: 'RAG files should only be in ragFiles array, never in message.files!'
+            });
+            continue; // Skip RAG files
+          }
           userMessage.files.push({ ...attachment });
         }
       }
       delete userMessage.image_urls;
+
+      logger.debug('[AgentController] Final message.files after processing', {
+        finalFilesCount: userMessage.files?.length || 0,
+        finalFileIds: userMessage.files?.map(f => f.file_id) || []
+      });
+    }
+
+    // Handle RAG files separately - don't include in message.files for LLM
+    if (req.body.ragFiles && Array.isArray(req.body.ragFiles)) {
+      logger.debug('[AgentController] Processing RAG files separately', {
+        ragFilesCount: req.body.ragFiles.length,
+        ragFileDetails: req.body.ragFiles.map(f => ({ file_id: f.file_id, filename: f.filename, source: f.source }))
+      });
+
+      userMessage.ragFileIds = req.body.ragFiles.map((ragFile) => ragFile.file_id);
+      userMessage.ragMetadata = req.body.ragFiles;
     }
 
     // Only send if not aborted
