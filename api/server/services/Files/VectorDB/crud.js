@@ -122,7 +122,7 @@ async function uploadVectors({ req, file, file_id, entity_id, storageMetadata, r
         bytes: file.size,
         filename: file.originalname,
         filepath: FileSources.custom_rag,
-        embedded: true,  // CRITICAL: Mark as embedded so RAG files are properly identified
+        embedded: false,  // No longer need embedded flag for upload
         source: 'custom_rag',  // Mark explicitly as RAG file for filtering
         file_id: result.file_id,
       };

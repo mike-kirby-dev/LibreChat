@@ -31,6 +31,16 @@ const buildFunction = {
 async function buildEndpointOption(req, res, next) {
   const { endpoint, endpointType } = req.body;
   
+  // DEBUG: Log all incoming requests to this middleware
+  console.log('[buildEndpointOption] MIDDLEWARE HIT', {
+    endpoint,
+    endpointType,
+    hasFiles: !!(req.body.files && req.body.files.length),
+    filesCount: req.body.files?.length || 0,
+    hasRagFiles: !!(req.body.ragFiles && req.body.ragFiles.length),
+    ragFilesCount: req.body.ragFiles?.length || 0
+  });
+  
   let parsedBody;
   try {
     parsedBody = parseCompactConvo({ endpoint, endpointType, conversation: req.body });
@@ -88,15 +98,47 @@ async function buildEndpointOption(req, res, next) {
 
     // Handle ragFiles separately - don't process as regular attachments
     if (req.body.ragFiles && Array.isArray(req.body.ragFiles)) {
+      console.log('[buildEndpointOption] Processing ragFiles array', {
+        ragFilesCount: req.body.ragFiles.length,
+        ragFileIds: req.body.ragFiles.map(f => f.file_id),
+        endpoint,
+        isAgents
+      });
       req.body.endpointOption.ragFiles = req.body.ragFiles;
     }
 
     // CRITICAL FIX: Filter RAG files for BOTH agents and non-agents endpoints
     if (req.body.files && Array.isArray(req.body.files)) {
+      console.log('[buildEndpointOption] Processing files array', {
+        totalFiles: req.body.files.length,
+        fileTypes: req.body.files.map(f => ({ file_id: f.file_id, type: f.type, source: f.source, embedded: f.embedded })),
+        endpoint,
+        isAgents
+      });
+
       // Filter out RAG files from regular file processing for ALL endpoints
-      const nonRagFiles = req.body.files.filter(file => file.source !== 'custom_rag');
+      const nonRagFiles = req.body.files.filter(file => {
+        const isRagFile = file.source === 'custom_rag';
+        if (isRagFile) {
+          console.log('[buildEndpointOption] FILTERING OUT RAG FILE from attachments', {
+            file_id: file.file_id,
+            filename: file.filename,
+            source: file.source,
+            embedded: file.embedded,
+            endpoint,
+            isAgents
+          });
+        }
+        return !isRagFile;
+      });
 
       if (nonRagFiles.length > 0) {
+        console.log('[buildEndpointOption] Processing non-RAG files as attachments', {
+          nonRagFilesCount: nonRagFiles.length,
+          nonRagFileIds: nonRagFiles.map(f => f.file_id),
+          endpoint,
+          isAgents
+        });
         req.body.endpointOption.attachments = processFiles(nonRagFiles);
       }
     }
